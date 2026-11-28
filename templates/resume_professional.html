@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8" /><title>{{ r.basics.name }} · 简历（专业版）</title>
+<style>
+* { box-sizing: border-box; }
+body { margin:0; background:#eef1f5; font-family:"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif; color:#1f2937; }
+.page { width:210mm; min-height:297mm; margin:0 auto; background:#fff; display:flex; box-shadow:0 8px 30px rgba(0,0,0,.1); }
+.side { width:68mm; background:#0f2a43; color:#e8eef5; padding:18mm 12mm; }
+.side .name { font-size:26px; font-weight:800; letter-spacing:1px; color:#fff; }
+.side .title { font-size:12px; color:#9fc3e8; margin-top:6px; }
+.side .block { margin-top:22px; }
+.side .h { font-size:11px; letter-spacing:2px; color:#7fa9d0; border-bottom:1px solid rgba(255,255,255,.18); padding-bottom:5px; margin-bottom:8px; }
+.side .line { font-size:11px; line-height:1.8; word-break:break-all; }
+.side .skill { margin-bottom:8px; font-size:11px; line-height:1.7; }
+.side .skill b { display:block; color:#9fc3e8; }
+.main { flex:1; padding:18mm 14mm; }
+.sec { margin-bottom:15px; }
+.sec-title { font-size:13px; font-weight:800; color:#0f2a43; letter-spacing:1px; border-bottom:2px solid #0f2a43; padding-bottom:4px; margin-bottom:8px; }
+.summary { font-size:11.5px; line-height:1.7; color:#374151; }
+.item { margin-bottom:10px; }
+.item-head { display:flex; justify-content:space-between; font-size:12px; font-weight:700; color:#0f2a43; }
+.period { font-weight:400; color:#6b7280; font-size:10.5px; }
+ul { margin:4px 0 0; padding-left:16px; }
+li { font-size:11px; line-height:1.65; margin:2px 0; }
+</style></head>
+<body><div class="page">
+<aside class="side"><div class="name">{{ r.basics.name or "姓名" }}</div>
+{% if r.basics.title %}<div class="title">{{ r.basics.title }}</div>{% endif %}
+<div class="block"><div class="h">联系方式</div>
+{% if r.basics.phone %}<div class="line">{{ r.basics.phone }}</div>{% endif %}
+{% if r.basics.email %}<div class="line">{{ r.basics.email }}</div>{% endif %}
+{% if r.basics.location %}<div class="line">{{ r.basics.location }}</div>{% endif %}
+{% for link in r.basics.links %}<div class="line">{{ link }}</div>{% endfor %}</div>
+{% if r.skills %}<div class="block"><div class="h">专业技能</div>
+{% for g in r.skills %}<div class="skill"><b>{{ g.name }}</b>{{ g.items | join("、") }}</div>{% endfor %}</div>{% endif %}
+{% if r.educations %}<div class="block"><div class="h">教育背景</div>
+{% for ed in r.educations %}<div class="line">{{ [ed.school, ed.major, ed.degree] | select | join("｜") }}</div><div class="line" style="color:#7fa9d0">{{ [ed.start, ed.end] | select | join(" - ") }}</div>{% endfor %}</div>{% endif %}
+</aside>
+<section class="main">
+{% if r.summary %}<div class="sec"><div class="sec-title">个人简介</div><div class="summary">{{ r.summary }}</div></div>{% endif %}
+{% if r.experiences %}<div class="sec"><div class="sec-title">工作经历</div>
+{% for e in r.experiences %}<div class="item"><div class="item-head"><span>{{ [e.company, e.role] | select | join("｜") }}</span><span class="period">{{ [e.start, e.end] | select | join(" - ") }}</span></div>
+<ul>{% for bl in e.bullets %}<li>{{ bl.text }}</li>{% endfor %}</ul></div>{% endfor %}</div>{% endif %}
+{% if r.projects %}<div class="sec"><div class="sec-title">项目经历</div>
+{% for p in r.projects %}<div class="item"><div class="item-head"><span>{{ [p.name, p.role] | select | join("｜") }}</span></div>
+<ul>{% for bl in p.bullets %}<li>{{ bl.text }}</li>{% endfor %}</ul></div>{% endfor %}</div>{% endif %}
+</section></div></body></html>

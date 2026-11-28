@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Resume Agent · 对话生成简历</title>
+<style>
+  :root { --brand:#1f3a5f; --accent:#2563eb; --bg:#f5f7fb; --line:#e5e7eb; --panel:#ffffff; --text:#1f2937; --muted:#6b7280; }
+  [data-theme="dark"] { --brand:#9fc3e8; --accent:#60a5fa; --bg:#0f1115; --line:#2a2f3a; --panel:#161a22; --text:#e5e7eb; --muted:#9ca3af; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); height:100vh; display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; justify-content:space-between; padding:12px 20px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; color:var(--brand); }
+  header .tag { font-size:12px; color:var(--muted); background:#eef2ff; padding:3px 8px; border-radius:999px; border:0; }
+  header button.tag { cursor:pointer; }
+  main { flex:1; display:grid; grid-template-columns: 440px 1fr; min-height:0; }
+  .chat { display:flex; flex-direction:column; border-right:1px solid var(--line); min-height:0; background:var(--panel); }
+  .timeline { flex:1; overflow-y:auto; padding:16px; }
+  .step { display:flex; gap:10px; margin-bottom:12px; animation:fade .3s ease; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--accent); margin-top:6px; flex:none; }
+  .dot.warn { background:#f59e0b; }
+  .step .node { font-size:11px; color:var(--accent); font-weight:700; }
+  .step .msg { font-size:13px; line-height:1.6; color:var(--text); }
+  .composer { padding:12px; border-top:1px solid var(--line); }
+  .toolbar { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
+  .toolbar label { font-size:12px; color:var(--muted); }
+  .ghost-btn { width:100%; background:#eef2ff; color:var(--accent); padding:7px; font-size:12px; margin-bottom:8px; }
+  .extract-box { border:1px dashed #93b4f5; border-radius:10px; padding:8px; margin-bottom:8px; background:#f8faff; }
+  .extract-box textarea { height:88px; border-color:#cbd5e1; }
+  .extract-box button { width:100%; margin-top:6px; background:var(--brand); color:#fff; padding:7px; font-size:12px; }
+  .extract-msg { font-size:12px; color:var(--muted); margin-top:6px; line-height:1.5; }
+  .extract-box .upload-row { display:flex; align-items:center; gap:8px; margin-top:6px; font-size:12px; color:var(--muted); }
+  .extract-box input[type="file"] { flex:1; font-size:12px; padding:2px 0; background:transparent; border:0; color:var(--muted); }
+  select, input { border:1px solid var(--line); border-radius:8px; padding:7px 8px; font:inherit; font-size:12px; outline:none; background:var(--panel); color:var(--text); }
+  textarea { width:100%; height:58px; resize:none; border:1px solid var(--line); border-radius:10px; padding:10px; font:inherit; font-size:13px; outline:none; background:var(--panel); color:var(--text); }
+  textarea:focus, select:focus, input:focus { border-color:var(--accent); }
+  button { border:0; border-radius:10px; padding:9px; font:inherit; font-weight:700; cursor:pointer; }
+  #go { width:100%; margin-top:8px; background:var(--accent); color:#fff; }
+  #go:disabled { opacity:.5; cursor:not-allowed; }
+  .ask-card { border:1px dashed #93b4f5; background:#f3f7ff; border-radius:12px; padding:12px; margin:4px 0 14px 20px; }
+  [data-theme="dark"] .ask-card, [data-theme="dark"] .extract-box { background:#132033; }
+  .ask-title { font-size:13px; font-weight:700; color:var(--brand); }
+  .ask-tip { font-size:12px; color:var(--muted); margin:4px 0 10px; }
+  .ask-item { margin-bottom:9px; }
+  .ask-item label { display:block; font-size:12px; color:var(--text); margin-bottom:4px; }
+  .ask-item input, .ask-item textarea { width:100%; height:auto; padding:8px; font-size:12px; }
+  .ask-item textarea { height:66px; resize:vertical; }
+  .ask-card button { background:var(--brand); color:#fff; width:100%; }
+  .preview { display:flex; flex-direction:column; min-height:0; }
+  .tabs { display:flex; gap:4px; padding:8px 12px 0; background:var(--panel); border-bottom:1px solid var(--line); }
+  .tab { background:transparent; color:var(--muted); border-radius:8px 8px 0 0; padding:8px 14px; font-size:13px; font-weight:600; }
+  .tab.active { background:#eef2ff; color:var(--accent); }
+  .pane { flex:1; display:none; flex-direction:column; min-height:0; }
+  .pane.active { display:flex; }
+  .preview-bar { display:flex; align-items:center; justify-content:space-between; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); font-size:13px; gap:12px; }
+  .score { font-weight:700; color:var(--accent); white-space:nowrap; }
+  .downloads { display:flex; gap:8px; }
+  .downloads a { font-size:12px; text-decoration:none; color:#fff; background:var(--brand); padding:6px 12px; border-radius:8px; }
+  .downloads a.alt { background:var(--muted); }
+  iframe { flex:1; border:0; background:#e9edf3; width:100%; }
+  .empty { flex:1; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:14px; }
+  .pane-head { display:flex; align-items:center; justify-content:space-between; padding:10px 16px; border-bottom:1px solid var(--line); font-size:13px; font-weight:700; color:var(--brand); background:var(--panel); }
+  .pane-head button { background:#eef2ff; color:var(--accent); padding:6px 12px; font-size:12px; }
+  .compare-bar { display:flex; gap:8px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--panel); }
+  .compare-bar span { font-size:12px; color:var(--muted); }
+  .compare-bar select { flex:1; min-width:0; }
+  .compare-bar button { background:var(--accent); color:#fff; padding:6px 12px; font-size:12px; white-space:nowrap; }
+  #compareResult { padding:0 16px; }
+  .cmp-card { border:1px solid var(--line); border-radius:12px; padding:12px; margin:12px 0; background:var(--panel); }
+  .cmp-head { font-size:13px; font-weight:700; color:var(--brand); margin-bottom:6px; }
+  .cmp-row { font-size:12px; line-height:1.6; margin:2px 0; word-break:break-word; }
+  .diff-add { color:#047857; }
+  .diff-del { color:#b91c1c; }
+  .diff-add::before { content:"+ "; }
+  .diff-del::before { content:"- "; }
+  .list { flex:1; overflow-y:auto; padding:12px 16px; }
+  .card { border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:10px; background:var(--panel); }
+  .card .title { font-size:14px; font-weight:700; color:var(--brand); }
+  .card .meta { font-size:12px; color:var(--muted); margin:4px 0 8px; }
+  .card .actions { display:flex; gap:8px; flex-wrap:wrap; }
+  .card .actions button, .card .actions a { font-size:12px; padding:5px 10px; border-radius:8px; text-decoration:none; }
+  .card .actions .primary { background:var(--accent); color:#fff; }
+  .card .actions .ghost { background:#f3f4f6; color:#374151; }
+  .card .actions .danger { background:#fee2e2; color:#b91c1c; }
+  .badge { display:inline-block; font-size:11px; padding:2px 8px; border-radius:999px; background:#eef2ff; color:var(--accent); margin-left:6px; }
+  .app-form { display:flex; gap:8px; padding:12px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  .app-form input { flex:1; min-width:120px; }
+  .app-form button { background:var(--brand); color:#fff; padding:8px 14px; }
+  .app-status { border:1px solid var(--line); border-radius:8px; padding:4px 8px; font-size:12px; }
+  @keyframes fade { from{opacity:0; transform:translateY(4px);} to{opacity:1; transform:none;} }
+  @media (max-width: 900px) {
+    body { height:auto; min-height:100vh; }
+    main { display:flex; flex-direction:column; }
+    .chat { height:62vh; border-right:0; border-bottom:1px solid var(--line); }
+    .preview { height:72vh; }
+    .tabs { overflow-x:auto; }
+    .preview-bar { flex-wrap:wrap; }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Resume Agent · 对话式简历生成</h1>
+    <span style="display:flex;gap:8px;align-items:center">
+      <button id="apiKeyBtn" class="tag" aria-label="设置 API 密钥">密钥</button>
+      <button id="themeToggle" class="tag" aria-label="切换深色模式">深色</button>
+      <span class="tag" id="mode">M4</span>
+    </span>
+  </header>
+  <main>
+    <section class="chat">
+      <div class="timeline" id="timeline"></div>
+      <div class="composer">
+        <div class="toolbar">
+          <label for="tpl">模板</label>
+          <select id="tpl">
+            <option value="modern">现代双栏</option>
+            <option value="professional">专业侧栏</option>
+            <option value="minimal">极简黑白</option>
+          </select>
+        </div>
+        <button id="toggleExtract" class="ghost-btn" aria-label="展开资料录入">录入我的真实资料</button>
+        <div class="extract-box" id="extractBox" style="display:none">
+          <textarea id="rawText" placeholder="用自然语言介绍自己，例如：我叫张三，杭州，7 年后端经验，邮箱 zhangsan@example.com&#10;工作经历每行一条：负责支付系统重构，延迟从 800ms 降到 220ms"></textarea>
+          <div class="upload-row">
+            <label for="resumeFile">上传旧简历</label>
+            <input type="file" id="resumeFile" accept=".pdf,.docx,.txt,.md" aria-label="上传简历文件" />
+          </div>
+          <button id="extractBtn" aria-label="智能解析资料">智能解析资料</button>
+          <div class="extract-msg" id="extractMsg"></div>
+        </div>
+        <textarea id="jd" placeholder="粘贴目标岗位 JD（可选），例如：招聘高级后端工程师，要求 Java、Spring Boot、微服务、高并发…"></textarea>
+        <button id="go" aria-label="生成简历">生成我的简历</button>
+      </div>
+    </section>
+
+    <section class="preview">
+      <div class="tabs">
+        <button class="tab active" data-tab="preview">预览</button>
+        <button class="tab" data-tab="versions">历史版本</button>
+        <button class="tab" data-tab="apps">投递追踪</button>
+      </div>
+
+      <div class="pane active" id="pane-preview">
+        <div class="preview-bar">
+          <span>实时预览</span>
+          <span class="score" id="score">—</span>
+          <div class="downloads" id="downloads"></div>
+        </div>
+        <div class="empty" id="empty">生成后这里显示简历预览</div>
+        <iframe id="frame" title="简历预览" style="display:none"></iframe>
+      </div>
+
+      <div class="pane" id="pane-versions">
+        <div class="pane-head">
+          <span>历史版本</span>
+          <span style="display:flex;gap:8px;align-items:center">
+            <select id="profileFilter" aria-label="按档案筛选"><option value="">全部档案</option></select>
+            <button id="refreshVersions">刷新</button>
+          </span>
+        </div>
+        <div class="compare-bar">
+          <select id="cmpA" aria-label="对比版本 A"><option value="">版本 A</option></select>
+          <span>vs</span>
+          <select id="cmpB" aria-label="对比版本 B"><option value="">版本 B</option></select>
+          <button id="compareBtn" aria-label="对比版本">对比</button>
+        </div>
+        <div id="compareResult"></div>
+        <div class="list" id="versionList"></div>
+      </div>
+
+      <div class="pane" id="pane-apps">
+        <div class="pane-head"><span>投递追踪</span><button id="refreshApps">刷新</button></div>
+        <div class="app-form">
+          <input id="appCompany" placeholder="公司名称" aria-label="公司名称" />
+          <input id="appPosition" placeholder="职位" aria-label="职位" />
+          <button id="addApp" aria-label="添加投递记录">添加投递</button>
+        </div>
+        <div class="list" id="appList"></div>
+      </div>
+    </section>
+  </main>
+
+<script>
+const nativeFetch = window.fetch.bind(window);
+window.fetch = (url, opts = {}) => {
+  const key = localStorage.getItem('apiKey');
+  if (key) opts.headers = { ...(opts.headers || {}), 'X-API-Key': key };
+  return nativeFetch(url, opts);
+};
+
+const timeline = document.getElementById('timeline');
+const goBtn = document.getElementById('go');
+const frame = document.getElementById('frame');
+const empty = document.getElementById('empty');
+const scoreEl = document.getElementById('score');
+const downloads = document.getElementById('downloads');
+const jdEl = document.getElementById('jd');
+const tplEl = document.getElementById('tpl');
+const modeEl = document.getElementById('mode');
+const versionList = document.getElementById('versionList');
+const appList = document.getElementById('appList');
+const TPL_NAME = { modern:'现代', professional:'专业', minimal:'极简' };
+let rendered = new Set();
+let currentSession = null;
+let currentProfile = null;
+
+function withToken(url) {
+  const key = localStorage.getItem('apiKey');
+  if (!key) return url;
+  return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(key);
+}
+
+function addStep(node, message, warn=false) {
+  const key = node + '|' + message;
+  if (rendered.has(key)) return;
+  rendered.add(key);
+  const el = document.createElement('div');
+  el.className = 'step';
+  el.innerHTML = `<div class="dot ${warn?'warn':''}"></div><div><div class="node"></div><div class="msg"></div></div>`;
+  el.querySelector('.node').textContent = node;
+  el.querySelector('.msg').textContent = message;
+  timeline.appendChild(el);
+  timeline.scrollTop = timeline.scrollHeight;
+}
+
+function updateScore(score) {
+  if (!score) return;
+  scoreEl.textContent = `ATS ${score.ats_score} · 覆盖 ${Math.round(score.keyword_coverage*100)}%`;
+  if (!score.trace_ok) addStep('trace', `溯源校验未通过：${(score.unsupported||[]).length} 条内容无法对应事实库`, true);
+  (score.issues||[]).forEach(i => addStep('score', '⚠ ' + i, true));
+}
+
+function showResult(files, score) {
+  if (!files) return;
+  empty.style.display = 'none';
+  frame.style.display = 'block';
+  const htmlUrl = withToken(files.html_url);
+  frame.src = htmlUrl + (htmlUrl.includes('?') ? '&' : '?') + 't=' + Date.now();
+  downloads.innerHTML = `<a href="${withToken(files.pdf_url)}" download>下载 PDF</a><a class="alt" href="${withToken(files.docx_url)}" download>下载 DOCX</a>`;
+  if (score) updateScore(score);
+  switchTab('preview');
+}
+
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + name));
+}
+
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  switchTab(t.dataset.tab);
+  if (t.dataset.tab === 'versions') loadVersions();
+  if (t.dataset.tab === 'apps') loadApps();
+}));
+
+async function loadProfiles() {
+  const resp = await fetch('/api/profiles');
+  const data = await resp.json();
+  const sel = document.getElementById('profileFilter');
+  if (!sel) return;
+  const current = sel.value;
+  sel.innerHTML = '<option value="">全部档案</option>';
+  (data.profiles || []).forEach(p => {
+    const option = document.createElement('option');
+    option.value = p.id;
+    option.textContent = `${p.name || '未命名'}（${p.version_count} 个版本）`;
+    sel.appendChild(option);
+  });
+  if (current) sel.value = current;
+}
+
+async function loadVersions() {
+  const filter = document.getElementById('profileFilter');
+  const pid = filter ? filter.value : '';
+  const url = '/api/versions?limit=50' + (pid ? '&profile_id=' + encodeURIComponent(pid) : '');
+  const resp = await fetch(url);
+  const data = await resp.json();
+  const list = data.versions || [];
+  versionList.innerHTML = list.length ? '' : '<div class="empty" style="height:120px">暂无历史版本，先生成一份简历</div>';
+  list.forEach(v => {
+    const card = document.createElement('div');
+    card.className = 'card';
+    const jd = (v.target_jd || '通用简历').slice(0, 46);
+    card.innerHTML = `
+      <div class="title"><span class="t"></span><span class="badge"></span></div>
+      <div class="meta"><span class="jd"></span> · ATS <b class="ats"></b> · <span class="time"></span></div>
+      <div class="actions">
+        <button class="primary view">查看</button>
+        <a class="ghost pdf" download>PDF</a>
+        <a class="ghost docx" download>DOCX</a>
+        <button class="danger del">删除</button>
+      </div>`;
+    card.querySelector('.t').textContent = v.profile_name || '未命名';
+    card.querySelector('.badge').textContent = TPL_NAME[v.template] || v.template;
+    card.querySelector('.jd').textContent = jd;
+    card.querySelector('.ats').textContent = v.ats_score;
+    card.querySelector('.time').textContent = new Date(v.created_at).toLocaleString();
+    card.querySelector('.pdf').href = withToken(v.files.pdf_url);
+    card.querySelector('.docx').href = withToken(v.files.docx_url);
+    card.querySelector('.view').onclick = () => showResult(v.files, v.score);
+    card.querySelector('.del').onclick = async () => {
+      if (!confirm('确认删除该版本？')) return;
+      await fetch('/api/versions/' + v.id, { method:'DELETE' });
+      loadVersions();
+      loadProfiles();
+    };
+    versionList.appendChild(card);
+  });
+
+  const cmpA = document.getElementById('cmpA');
+  const cmpB = document.getElementById('cmpB');
+  const prevA = cmpA.value;
+  const prevB = cmpB.value;
+  cmpA.innerHTML = '<option value="">版本 A</option>';
+  cmpB.innerHTML = '<option value="">版本 B</option>';
+  list.forEach(v => {
+    const label = `${v.profile_name || '未命名'} · ${TPL_NAME[v.template] || v.template} · ATS ${v.ats_score}`;
+    const oa = document.createElement('option'); oa.value = v.id; oa.textContent = label; cmpA.appendChild(oa);
+    const ob = document.createElement('option'); ob.value = v.id; ob.textContent = label; cmpB.appendChild(ob);
+  });
+  if (prevA) cmpA.value = prevA;
+  if (prevB) cmpB.value = prevB;
+}
+
+function esc(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function compareVersions() {
+  const left = document.getElementById('cmpA').value;
+  const right = document.getElementById('cmpB').value;
+  const box = document.getElementById('compareResult');
+  if (!left || !right || left === right) {
+    box.innerHTML = '<div class="cmp-card"><div class="cmp-row">请选择两个不同的版本</div></div>';
+    return;
+  }
+  const resp = await fetch(`/api/versions/compare?left=${encodeURIComponent(left)}&right=${encodeURIComponent(right)}`);
+  if (!resp.ok) {
+    box.innerHTML = '<div class="cmp-card"><div class="cmp-row">对比失败</div></div>';
+    return;
+  }
+  renderCompare(await resp.json());
+}
+
+function renderCompare(data) {
+  const box = document.getElementById('compareResult');
+  const d = data.diff;
+  const delta = data.score_delta;
+  const parts = [];
+  parts.push(`<div class="cmp-card"><div class="cmp-head">概览</div>
+    <div class="cmp-row">左：${esc(data.left.name || '未命名')} · ${esc(data.left.template)} · ATS ${esc(data.left.ats_score)}</div>
+    <div class="cmp-row">右：${esc(data.right.name || '未命名')} · ${esc(data.right.template)} · ATS ${esc(data.right.ats_score)}</div>
+    <div class="cmp-row">ATS 变化：<b class="${delta >= 0 ? 'diff-add' : 'diff-del'}">${delta >= 0 ? '+' : ''}${esc(delta)}</b></div></div>`);
+  if (d.summary.changed) {
+    parts.push(`<div class="cmp-card"><div class="cmp-head">个人简介变化</div>
+      <div class="cmp-row diff-del">${esc(d.summary.left)}</div>
+      <div class="cmp-row diff-add">${esc(d.summary.right)}</div></div>`);
+  }
+  if (d.bullets.added.length || d.bullets.removed.length) {
+    parts.push(`<div class="cmp-card"><div class="cmp-head">要点变化（保留 ${esc(d.bullets.kept)} 条）</div>
+      ${d.bullets.removed.map(b => `<div class="cmp-row diff-del">${esc(b.text)}</div>`).join('')}
+      ${d.bullets.added.map(b => `<div class="cmp-row diff-add">${esc(b.text)}</div>`).join('')}</div>`);
+  }
+  if (d.skills.added.length || d.skills.removed.length) {
+    parts.push(`<div class="cmp-card"><div class="cmp-head">技能变化</div>
+      ${d.skills.removed.map(s => `<div class="cmp-row diff-del">${esc(s)}</div>`).join('')}
+      ${d.skills.added.map(s => `<div class="cmp-row diff-add">${esc(s)}</div>`).join('')}</div>`);
+  }
+  if (parts.length === 1) {
+    parts.push('<div class="cmp-card"><div class="cmp-row">两个版本的要点与技能没有差异</div></div>');
+  }
+  box.innerHTML = parts.join('');
+}
+
+const STATUSES = ['已投递','笔试','面试','Offer','已拒绝'];
+async function loadApps() {
+  const resp = await fetch('/api/applications');
+  const data = await resp.json();
+  const list = data.applications || [];
+  appList.innerHTML = list.length ? '' : '<div class="empty" style="height:120px">暂无投递记录</div>';
+  list.forEach(a => {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `
+      <div class="title"><span class="co"></span> · <span class="pos"></span></div>
+      <div class="meta"><span class="time"></span><span class="note"></span></div>
+      <div class="actions"><select class="app-status" aria-label="投递状态"></select><button class="danger del">删除</button></div>`;
+    card.querySelector('.co').textContent = a.company || '—';
+    card.querySelector('.pos').textContent = a.position || '—';
+    card.querySelector('.time').textContent = new Date(a.created_at).toLocaleString();
+    card.querySelector('.note').textContent = a.note ? ' · ' + a.note : '';
+    const sel = card.querySelector('.app-status');
+    STATUSES.forEach(s => {
+      const o = document.createElement('option'); o.value = s; o.textContent = s;
+      if (s === a.status) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.onchange = async () => {
+      await fetch('/api/applications/' + a.id, {
+        method:'PATCH', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ status: sel.value }),
+      });
+    };
+    card.querySelector('.del').onclick = async () => {
+      await fetch('/api/applications/' + a.id, { method:'DELETE' });
+      loadApps();
+    };
+    appList.appendChild(card);
+  });
+}
+
+document.getElementById('addApp').onclick = async () => {
+  const company = document.getElementById('appCompany').value.trim();
+  const position = document.getElementById('appPosition').value.trim();
+  if (!company) { alert('请填写公司名称'); return; }
+  await fetch('/api/applications', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ company, position }),
+  });
+  document.getElementById('appCompany').value = '';
+  document.getElementById('appPosition').value = '';
+  loadApps();
+};
+document.getElementById('refreshVersions').onclick = loadVersions;
+document.getElementById('refreshApps').onclick = loadApps;
+document.getElementById('profileFilter').onchange = loadVersions;
+document.getElementById('compareBtn').onclick = compareVersions;
+
+document.getElementById('toggleExtract').onclick = () => {
+  const box = document.getElementById('extractBox');
+  box.style.display = box.style.display === 'none' ? 'block' : 'none';
+};
+
+document.getElementById('extractBtn').onclick = async () => {
+  const btn = document.getElementById('extractBtn');
+  const msg = document.getElementById('extractMsg');
+  const text = document.getElementById('rawText').value.trim();
+  if (!text) return;
+  btn.disabled = true;
+  btn.textContent = '解析中…';
+  try {
+    const resp = await fetch('/api/profile/extract', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ text, base: currentProfile }),
+    });
+    const data = await resp.json();
+    currentProfile = data.profile;
+    msg.textContent = data.message;
+    addStep('profile', data.message);
+  } catch (err) {
+    msg.textContent = '解析失败，请稍后重试';
+  }
+  btn.disabled = false;
+  btn.textContent = '智能解析资料';
+};
+
+document.getElementById('resumeFile').onchange = async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const msg = document.getElementById('extractMsg');
+  msg.textContent = '正在解析文件…';
+  const form = new FormData();
+  form.append('file', file);
+  try {
+    const resp = await fetch('/api/resume/upload', { method: 'POST', body: form });
+    const data = await resp.json();
+    if (!resp.ok) {
+      msg.textContent = data.detail || '文件解析失败';
+      return;
+    }
+    document.getElementById('rawText').value = data.text;
+    msg.textContent = `已提取 ${data.chars} 字（${data.lines} 行），正在结构化…`;
+    document.getElementById('extractBtn').click();
+  } catch (err) {
+    msg.textContent = '上传失败，请重试';
+  }
+};
+
+function renderQuestions(questions, tip, sid) {
+  const card = document.createElement('div');
+  card.className = 'ask-card';
+  const title = document.createElement('div');
+  title.className = 'ask-title';
+  title.textContent = '需要你补充信息';
+  const tipEl = document.createElement('div');
+  tipEl.className = 'ask-tip';
+  tipEl.textContent = tip || '补全后我会继续生成简历';
+  card.appendChild(title); card.appendChild(tipEl);
+
+  const inputs = {};
+  (questions||[]).forEach(q => {
+    const wrap = document.createElement('div'); wrap.className = 'ask-item';
+    const label = document.createElement('label'); label.textContent = q.label || q.field;
+    const input = q.multiline ? document.createElement('textarea') : document.createElement('input');
+    input.placeholder = q.placeholder || '';
+    inputs[q.field] = input;
+    wrap.appendChild(label); wrap.appendChild(input); card.appendChild(wrap);
+  });
+
+  const btn = document.createElement('button');
+  btn.textContent = '提交并继续';
+  btn.onclick = async () => {
+    const answers = {};
+    Object.entries(inputs).forEach(([k, el]) => { if (el.value.trim()) answers[k] = el.value.trim(); });
+    btn.disabled = true; btn.textContent = '生成中…';
+    const resp = await fetch('/api/chat/resume', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ session_id: sid || currentSession, answers }),
+    });
+    await consume(resp);
+    btn.textContent = '已完成';
+    goBtn.disabled = false;
+  };
+  card.appendChild(btn);
+  timeline.appendChild(card);
+  timeline.scrollTop = timeline.scrollHeight;
+}
+
+async function consume(resp) {
+  if (!resp.ok || !resp.body) { addStep('error', '服务不可用', true); return; }
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split('\n\n');
+    buffer = chunks.pop();
+    for (const chunk of chunks) {
+      const line = chunk.trim();
+      if (!line.startsWith('data:')) continue;
+      const data = JSON.parse(line.slice(5).trim());
+      if (data.session_id) currentSession = data.session_id;
+      (data.events || []).forEach(e => addStep(e.node, e.message));
+      if (data.score) updateScore(data.score);
+      if (data.files) showResult(data.files, data.score);
+      if (data.error) addStep('error', data.error, true);
+      if (data.llm_mode) modeEl.textContent = data.llm_mode === 'maas' ? '华为云 MaaS' : 'Mock 模式';
+      if (data.interrupted) renderQuestions(data.questions, data.tip, data.session_id);
+      if (data.done && data.version) { loadProfiles(); loadVersions(); }
+    }
+  }
+}
+
+async function run() {
+  goBtn.disabled = true;
+  rendered = new Set();
+  currentSession = null;
+  timeline.innerHTML = '';
+  downloads.innerHTML = '';
+  scoreEl.textContent = '—';
+  const resp = await fetch('/api/chat/stream', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ target_jd: jdEl.value.trim() || null, template: tplEl.value, profile: currentProfile }),
+  });
+  await consume(resp);
+  goBtn.disabled = false;
+}
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  const btn = document.getElementById('themeToggle');
+  if (btn) btn.textContent = theme === 'dark' ? '浅色' : '深色';
+  localStorage.setItem('theme', theme);
+}
+(function initTheme() {
+  const saved = localStorage.getItem('theme');
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  applyTheme(saved || (prefersDark ? 'dark' : 'light'));
+})();
+document.getElementById('themeToggle').onclick = () => {
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+};
+
+document.getElementById('apiKeyBtn').onclick = () => {
+  const key = prompt('输入 API 密钥（留空清除）', localStorage.getItem('apiKey') || '');
+  if (key === null) return;
+  if (key.trim()) localStorage.setItem('apiKey', key.trim());
+  else localStorage.removeItem('apiKey');
+  addStep('auth', key.trim() ? '已设置 API 密钥' : '已清除 API 密钥');
+};
+
+goBtn.addEventListener('click', run);
+loadProfiles();
+loadVersions();
+loadApps();
+</script>
+</body>
+</html>
