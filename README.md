@@ -32,15 +32,3 @@ python -m app.demo
 ```
 
 当前测试：**45 passed**。
-
-## 大赛提交材料
-
-完整提交包位于 [`submission/`](submission/)，包含：
-
-- `submission/ppt/`：作品介绍 PPT 大纲
-- `submission/project/`：可独立运行的源码副本
-- `submission/video/`：功能演示脚本
-- `submission/codearts_proof/`：码道使用证明材料清单
-- `submission/readme/`：作品说明文档、一键安装脚本、提交材料清单
-
-详见 [`submission/readme/作品说明文档.md`](submission/readme/作品说明文档.md) 与 [`submission/readme/提交材料清单.md`](submission/readme/提交材料清单.md)。
