@@ -13,9 +13,11 @@ from app.config import settings
 KNOWN_SKILLS = [
     "Java", "Python", "Go", "C++", "TypeScript", "JavaScript", "SQL",
     "Spring Boot", "Spring Cloud", "Django", "FastAPI", "Node.js",
-    "MySQL", "PostgreSQL", "Redis", "Kafka", "RabbitMQ", "Elasticsearch",
-    "Docker", "Kubernetes", "K8s", "微服务", "分布式", "高并发", "高可用",
-    "性能优化", "架构设计", "消息队列", "DevOps", "CI/CD", "机器学习", "深度学习",
+    "MySQL", "PostgreSQL", "Redis", "Kafka", "RabbitMQ", "RocketMQ", "Elasticsearch",
+    "Nacos", "Dubbo", "MyBatis", "gRPC", "Nginx", "Linux", "Git",
+    "Docker", "Kubernetes", "K8s", "Jenkins", "Prometheus", "Grafana",
+    "微服务", "分布式", "高并发", "高可用", "性能优化", "架构设计",
+    "消息队列", "DevOps", "CI/CD", "机器学习", "深度学习",
 ]
 
 
@@ -196,24 +198,142 @@ class MockClient:
         match = re.search(r"(\d{1,2})\s*年[^，。,；;\n]{0,6}经验", text)
         if match:
             profile["years"] = int(match.group(1))
+        links = re.findall(
+            r"(?:https?://)?(?:www\.)?(?:github|gitlab|linkedin)\.com/[^\s，。；]+",
+            text,
+            re.I,
+        )
+        if links:
+            basics["links"] = [x.rstrip(".,;，。；") for x in dict.fromkeys(links)]
+
+        lines = [line.strip(" \t-•·。；;") for line in text.splitlines() if line.strip()]
+        section_map = {
+            "教育背景": "education",
+            "工作经历": "experience",
+            "项目经历": "project",
+            "技能": "skill",
+        }
+        sections: dict[str, list[str]] = {}
+        current = "intro"
+        for line in lines:
+            parts = re.split(r"[：:]", line, 1)
+            key = parts[0].strip()
+            if key in section_map:
+                current = section_map[key]
+                if len(parts) > 1 and parts[1].strip():
+                    sections.setdefault(current, []).append(
+                        parts[1].strip(" ，,。；;")
+                    )
+                continue
+            sections.setdefault(current, []).append(line)
+
+        intro = sections.get("intro", [])
+        if intro:
+            profile["summary_raw"] = intro[0][:80]
+
+        def split_points(value: str) -> list[str]:
+            parts = [p.strip(" ，,。；;") for p in re.split(r"[。；;]", value)]
+            return [p for p in parts if p] or [value.strip()]
+
+        education_lines = sections.get("education", [])
+        if education_lines:
+            educations = []
+            for line in education_lines:
+                years = re.findall(r"((?:19|20)\d{2})\s*年", line)
+                start, end = (years[0], years[1]) if len(years) >= 2 else (years[0] if years else "", "")
+                school_m = re.search(r"在([\u4e00-\u9fffA-Za-z0-9]{2,20}?(?:大学|学院|学校))", line)
+                degree_m = re.search(r"(本科|硕士|博士|专科)", line)
+                major_m = re.search(r"读(.+?)(?:本科|硕士|博士|专科)?$", line)
+                educations.append(
+                    {
+                        "school": school_m.group(1) if school_m else "",
+                        "major": major_m.group(1).strip(" 。；;") if major_m else "",
+                        "degree": degree_m.group(1) if degree_m else "",
+                        "start": start,
+                        "end": end,
+                    }
+                )
+            profile["educations"] = educations
+
         match = re.search(r"(?:公司|单位)\s*[:：]?\s*([^\s，。,；;]{2,20})", text)
         company = match.group(1) if match else ""
 
-        lines = [line.strip(" \t-•·") for line in text.splitlines() if line.strip()]
-        action_re = re.compile(r"负责|主导|参与|开发|重构|优化|搭建|设计|提升|降低|落地|上线|维护|完成|支撑|保障")
-        exp_lines = [line for line in lines if action_re.search(line)]
-        if exp_lines:
-            profile["experiences"] = [
-                {
-                    "company": company or "待补充公司",
-                    "role": basics.get("title", ""),
-                    "start": "",
-                    "end": "",
-                    "points": exp_lines,
-                }
-            ]
-        if lines:
-            profile["summary_raw"] = lines[0][:80]
+        experience_lines = sections.get("experience", [])
+        if experience_lines:
+            experiences = []
+            for line in experience_lines:
+                years = re.findall(r"((?:19|20)\d{2})\s*年", line)
+                if any(word in line for word in ("至今", "现在", "当前")):
+                    start, end = (years[0] if years else ""), "至今"
+                elif len(years) >= 2:
+                    start, end = years[0], years[1]
+                else:
+                    start, end = (years[0] if years else ""), ""
+                role_m = re.search(
+                    r"在([\u4e00-\u9fffA-Za-z0-9]{2,20}?(?:科技|网络|公司|集团|银行|研究院|中心|有限公司|互联网公司))担任([^，,。；;]{2,20})",
+                    line,
+                )
+                if role_m:
+                    exp_company, role = role_m.group(1), role_m.group(2).strip()
+                else:
+                    exp_company, role = company or "待补充公司", basics.get("title", "")
+                experiences.append(
+                    {
+                        "company": exp_company,
+                        "role": role,
+                        "start": start,
+                        "end": end,
+                        "points": split_points(line),
+                    }
+                )
+            profile["experiences"] = experiences
+        else:
+            action_re = re.compile(
+                r"负责|主导|参与|开发|重构|优化|搭建|设计|提升|降低|落地|上线|维护|完成|支撑|保障"
+            )
+            exp_lines = [line for line in lines if action_re.search(line)]
+            if exp_lines:
+                profile["experiences"] = [
+                    {
+                        "company": company or "待补充公司",
+                        "role": basics.get("title", ""),
+                        "start": "",
+                        "end": "",
+                        "points": exp_lines,
+                    }
+                ]
+
+        project_lines = sections.get("project", [])
+        if project_lines:
+            projects = []
+            for line in project_lines:
+                name_m = re.search(
+                    r"(?:主导|参与|负责|开发|搭建)\s*([^\s，。；]{2,20}(?:改造|系统|网关|平台|项目|服务|链路))",
+                    line,
+                )
+                projects.append(
+                    {
+                        "name": name_m.group(1) if name_m else "项目经历",
+                        "role": "主导" if "主导" in line else "",
+                        "points": split_points(line),
+                    }
+                )
+            profile["projects"] = projects
+
+        skill_lines = sections.get("skill", [])
+        if skill_lines:
+            skills = []
+            for line in skill_lines:
+                if "：" in line or ":" in line:
+                    name, rest = re.split(r"[：:]", line, 1)
+                else:
+                    name, rest = "技能", line
+                items = [item.strip() for item in re.split(r"[、,，/|]", rest) if item.strip()]
+                if items:
+                    skills.append({"name": name.strip(), "items": items})
+            if skills:
+                profile["skills"] = skills
+
         profile["basics"] = basics
         return profile
 

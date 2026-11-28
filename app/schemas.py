@@ -50,6 +50,7 @@ class ScoreReport(BaseModel):
     ats_score: int = 0
     keyword_coverage: float = 0.0
     quant_ratio: float = 0.0
+    structure_ratio: float = 0.0
     matched_keywords: list[str] = Field(default_factory=list)
     missing_keywords: list[str] = Field(default_factory=list)
     issues: list[str] = Field(default_factory=list)

@@ -254,6 +254,7 @@ async def score(state: AgentState) -> dict[str, Any]:
         "ats_score": ats,
         "keyword_coverage": round(coverage, 2),
         "quant_ratio": round(quant, 2),
+        "structure_ratio": round(structure, 2),
         "matched_keywords": matched,
         "missing_keywords": missing,
         "issues": issues,
