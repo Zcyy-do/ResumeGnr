@@ -1,3 +1,6 @@
+import pytest
+
+import app.services.crypto as crypto
 from app.services.crypto import decrypt_text, encrypt_text, mask_email, mask_phone
 
 
@@ -24,3 +27,19 @@ def test_masks_sensitive_fields():
     assert mask_phone("13812345678") == "138****5678"
     assert mask_email("") == ""
     assert mask_phone("abc") == "***"
+
+
+def test_invalid_data_key_rejected(monkeypatch):
+    monkeypatch.setenv("DATA_KEY", "not-a-fernet-key")
+    monkeypatch.setattr(crypto, "_fernet", None)
+    with pytest.raises(RuntimeError, match="Fernet"):
+        encrypt_text("hello")
+
+
+def test_valid_data_key(monkeypatch):
+    from cryptography.fernet import Fernet
+
+    key = Fernet.generate_key().decode("ascii")
+    monkeypatch.setenv("DATA_KEY", key)
+    monkeypatch.setattr(crypto, "_fernet", None)
+    assert encrypt_text("hello").startswith("enc:")

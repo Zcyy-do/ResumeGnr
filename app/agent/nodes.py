@@ -167,24 +167,31 @@ async def rewrite(state: AgentState) -> dict[str, Any]:
     resume = dict(state["resume"])
     keywords = state.get("keywords", [])
     profile = state.get("profile", {})
+    evidence = state.get("evidence", {})
+    semaphore = asyncio.Semaphore(4)
 
-    resume["summary"] = await llm.polish_summary(profile, keywords)
+    async def rewrite_line(line: str, role: str, evidence_id: str) -> dict[str, str]:
+        async with semaphore:
+            text = await llm.rewrite_bullet(line, role, keywords)
+        return {"text": text, "evidence_id": evidence_id}
 
-    for exp in resume.get("experiences", []):
-        raw = state.get("evidence", {}).get(exp["evidence_id"], "")
-        exp["bullets"] = [
-            {"text": await llm.rewrite_bullet(line, exp.get("role", ""), keywords), "evidence_id": exp["evidence_id"]}
-            for line in raw.split("\n")
-            if line.strip()
-        ]
+    groups = list(resume.get("experiences", [])) + list(resume.get("projects", []))
+    targets: list[dict[str, Any]] = []
+    jobs: list[Any] = []
+    for group in groups:
+        group["bullets"] = []
+        evidence_id = group.get("evidence_id", "")
+        role = group.get("role", "")
+        for line in evidence.get(evidence_id, "").split("\n"):
+            if line.strip():
+                targets.append(group)
+                jobs.append(rewrite_line(line, role, evidence_id))
 
-    for proj in resume.get("projects", []):
-        raw = state.get("evidence", {}).get(proj["evidence_id"], "")
-        proj["bullets"] = [
-            {"text": await llm.rewrite_bullet(line, proj.get("role", ""), keywords), "evidence_id": proj["evidence_id"]}
-            for line in raw.split("\n")
-            if line.strip()
-        ]
+    summary_task = asyncio.create_task(llm.polish_summary(profile, keywords))
+    bullets = await asyncio.gather(*jobs) if jobs else []
+    resume["summary"] = await summary_task
+    for group, bullet in zip(targets, bullets):
+        group["bullets"].append(bullet)
 
     iterations = state.get("iterations", 0) + 1
     return {
@@ -262,16 +269,39 @@ async def score(state: AgentState) -> dict[str, Any]:
 
 
 async def export(state: AgentState) -> dict[str, Any]:
-    ir = ResumeIR(**state["resume"])
+    score = state.get("score", {})
+    unsupported = set(score.get("unsupported", []))
+    resume_data = state["resume"]
+    removed = 0
+    if unsupported:
+        resume_data = dict(resume_data)
+        for key in ("experiences", "projects"):
+            groups = []
+            for group in resume_data.get(key, []):
+                bullets = [
+                    b for b in group.get("bullets", [])
+                    if b.get("text") not in unsupported
+                ]
+                removed += len(group.get("bullets", [])) - len(bullets)
+                groups.append({**group, "bullets": bullets})
+            resume_data[key] = groups
+
+    ir = ResumeIR(**resume_data)
     stem = state.get("session_id", "resume")
     template = normalize_template(state.get("template"))
     files = await asyncio.to_thread(render_all, ir, stem, template)
-    return {"files": files, "events": [_ev("export", f"已按 [{template}] 模板生成真文件：{files['pdf']} / {files['docx']} / HTML")]}
+    events = [_ev("export", f"已按 [{template}] 模板生成真文件：{files['pdf']} / {files['docx']} / HTML")]
+    if removed:
+        events.insert(0, _ev("export", f"已剔除 {removed} 条无法溯源的内容后再导出", warn=True))
+    return {"files": files, "events": events}
 
 
 def decide(state: AgentState) -> str:
-    ats = state.get("score", {}).get("ats_score", 0)
+    score = state.get("score", {})
+    ats = score.get("ats_score", 0)
     iterations = state.get("iterations", 0)
+    if not score.get("trace_ok", True) and iterations < settings.max_iterations:
+        return "rewrite"
     if ats >= settings.ats_threshold or iterations >= settings.max_iterations:
         return "export"
     return "rewrite"

@@ -1,6 +1,7 @@
 import asyncio
 
-from app.services.maas import FallbackClient, MockClient
+from app.config import settings
+from app.services.maas import FallbackClient, MaasClient, MockClient
 
 
 class BrokenClient:
@@ -34,3 +35,22 @@ def test_fallback_rewrite_and_profile():
     profile = asyncio.run(client.extract_profile("我叫赵六，7 年后端经验，负责支付系统重构，延迟降低 50%"))
     assert profile["basics"]["name"] == "赵六"
     assert profile["years"] == 7
+
+
+def test_json_completion_prefers_json_mode_and_unwraps(monkeypatch):
+    monkeypatch.setattr(settings, "maas_base_url", "http://example.com/v1")
+    monkeypatch.setattr(settings, "maas_api_key", "test-key")
+    client = MaasClient()
+    calls = []
+
+    async def fake_chat(prompt, system="", json_mode=False):
+        calls.append(json_mode)
+        if json_mode:
+            raise RuntimeError("unsupported response_format")
+        return '{"keywords":["Java","Kafka"]}'
+
+    monkeypatch.setattr(client, "_chat", fake_chat)
+    data = asyncio.run(client._json_completion("提取关键词"))
+    asyncio.run(client._client.aclose())
+    assert data == ["Java", "Kafka"]
+    assert calls == [True, False]

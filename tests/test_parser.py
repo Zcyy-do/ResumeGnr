@@ -61,3 +61,68 @@ def test_store_versions_grouped(tmp_path, monkeypatch):
     assert v1["profile_id"] == v2["profile_id"]
     assert len(store.list_versions(v1["profile_id"])) == 2
     assert store.list_profiles()[0]["version_count"] == 2
+
+
+def _blank_pdf_bytes() -> bytes:
+    from reportlab.pdfgen import canvas
+
+    buf = BytesIO()
+    c = canvas.Canvas(buf)
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def test_scanned_pdf_without_ocr_deps(monkeypatch):
+    import sys
+
+    data = _blank_pdf_bytes()
+    monkeypatch.setitem(sys.modules, "pytesseract", None)
+    monkeypatch.setitem(sys.modules, "pdf2image", None)
+    with pytest.raises(ParseError) as excinfo:
+        extract_text("scan.pdf", data)
+    message = str(excinfo.value)
+    assert "扫描版" in message
+    assert "pytesseract" in message and "pdf2image" in message
+    assert "Tesseract" in message and "Poppler" in message
+
+
+def test_scanned_pdf_missing_system_ocr(monkeypatch):
+    import sys
+    import types
+
+    import app.services.parser as parser
+
+    data = _blank_pdf_bytes()
+    monkeypatch.setitem(sys.modules, "pytesseract", types.SimpleNamespace())
+    monkeypatch.setitem(
+        sys.modules,
+        "pdf2image",
+        types.SimpleNamespace(convert_from_bytes=lambda blob: ["page-image"]),
+    )
+    monkeypatch.setattr(parser.shutil, "which", lambda name: None)
+    with pytest.raises(ParseError) as excinfo:
+        extract_text("scan.pdf", data)
+    assert "tesseract" in str(excinfo.value)
+    assert "pdftoppm" in str(excinfo.value)
+
+
+def test_scanned_pdf_ocr_fallback(monkeypatch):
+    import sys
+    import types
+
+    import app.services.parser as parser
+
+    data = _blank_pdf_bytes()
+    monkeypatch.setitem(
+        sys.modules,
+        "pytesseract",
+        types.SimpleNamespace(image_to_string=lambda image, lang=None: "识别出的简历内容"),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "pdf2image",
+        types.SimpleNamespace(convert_from_bytes=lambda blob: ["page-image"]),
+    )
+    monkeypatch.setattr(parser.shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert "识别出的简历内容" in extract_text("scan.pdf", data)

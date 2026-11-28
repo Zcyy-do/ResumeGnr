@@ -34,3 +34,12 @@ def test_best_line_selected_from_block():
 def test_similarity_bounds():
     assert similarity("abc", "abc") > 0.9
     assert similarity("abc", "xyz") == 0.0
+
+
+def test_substring_number_not_accepted():
+    ok, _, invented = check_bullet(
+        "主导支付系统，延迟从 1800ms 降至 220ms",
+        "负责支付系统，延迟从 800ms 降至 220ms",
+    )
+    assert ok is False
+    assert "1800" in invented

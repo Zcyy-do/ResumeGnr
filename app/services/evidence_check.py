@@ -5,7 +5,7 @@ from difflib import SequenceMatcher
 
 NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
 _PUNCT_RE = re.compile(r"[\s，。；：、,.!?！？；:\"'“”‘’（）()\[\]【】<>《》]")
-THRESHOLD = 0.30
+THRESHOLD = 0.45
 
 
 def _numbers(text: str) -> set[str]:
@@ -13,9 +13,7 @@ def _numbers(text: str) -> set[str]:
 
 
 def _number_supported(num: str, source_numbers: set[str]) -> bool:
-    if num in source_numbers:
-        return True
-    return any(num in candidate or candidate in num for candidate in source_numbers)
+    return num in source_numbers
 
 
 def _normalize(text: str) -> str:

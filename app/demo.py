@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from app.agent.graph import agent_graph
+from app.agent.graph import get_agent_graph
 from app.config import ROOT_DIR, settings
 from app.services.maas import llm_mode
 
@@ -22,7 +22,8 @@ async def main() -> None:
         "events": [],
         "iterations": 0,
     }
-    result = await agent_graph.ainvoke(initial, config)
+    graph = await get_agent_graph()
+    result = await graph.ainvoke(initial, config)
 
     print(f"LLM 模式: {llm_mode()}")
     print("=" * 60)

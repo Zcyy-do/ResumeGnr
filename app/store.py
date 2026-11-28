@@ -4,6 +4,7 @@ import hashlib
 import json
 import sqlite3
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -49,6 +50,11 @@ CREATE TABLE IF NOT EXISTS applications (
   created_at TEXT,
   updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS rate_hits (
+  ip TEXT NOT NULL,
+  ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rate_hits_ip ON rate_hits(ip, ts);
 """
 
 
@@ -66,8 +72,9 @@ def _now() -> str:
 
 def init_db() -> None:
     with _LOCK:
-        con = sqlite3.connect(_DB)
+        con = sqlite3.connect(_DB, timeout=5)
         try:
+            con.execute("PRAGMA journal_mode=WAL")
             con.executescript(_SCHEMA)
             con.commit()
         finally:
@@ -75,9 +82,29 @@ def init_db() -> None:
 
 
 def _conn() -> sqlite3.Connection:
-    con = sqlite3.connect(_DB)
+    con = sqlite3.connect(_DB, timeout=5)
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA busy_timeout=5000")
     return con
+
+
+def rate_allow(ip: str, limit: int, window: float) -> bool:
+    now = time.time()
+    cutoff = now - window
+    with _LOCK:
+        con = _conn()
+        try:
+            con.execute("DELETE FROM rate_hits WHERE ts < ?", (cutoff,))
+            used = con.execute(
+                "SELECT COUNT(*) FROM rate_hits WHERE ip=? AND ts >= ?", (ip, cutoff)
+            ).fetchone()[0]
+            if used >= limit:
+                return False
+            con.execute("INSERT INTO rate_hits (ip, ts) VALUES (?,?)", (ip, now))
+            con.commit()
+            return True
+        finally:
+            con.close()
 
 
 def profile_key(profile: dict[str, Any]) -> str:
@@ -103,9 +130,9 @@ def upsert_profile(profile: dict[str, Any], pid: str) -> None:
                 " phone=excluded.phone, snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at",
                 (
                     pid,
-                    basics.get("name", ""),
-                    basics.get("email", ""),
-                    basics.get("phone", ""),
+                    encrypt_text(str(basics.get("name") or "")),
+                    encrypt_text(str(basics.get("email") or "")),
+                    encrypt_text(str(basics.get("phone") or "")),
                     _dump(profile),
                     now,
                     now,
@@ -127,6 +154,8 @@ def list_profiles() -> list[dict[str, Any]]:
         for row in rows:
             data = dict(row)
             data["snapshot"] = _load(data.pop("snapshot_json"))
+            for field in ("name", "email", "phone"):
+                data[field] = decrypt_text(data.get(field) or "")
             result.append(data)
         return result
     finally:
@@ -143,6 +172,8 @@ def get_profile(pid: str) -> dict[str, Any] | None:
         return None
     data = dict(row)
     data["snapshot"] = _load(data.pop("snapshot_json"))
+    for field in ("name", "email", "phone"):
+        data[field] = decrypt_text(data.get(field) or "")
     return data
 
 
@@ -217,6 +248,27 @@ def migrate_profiles() -> dict[str, int]:
                 con.commit()
             finally:
                 con.close()
+
+    with _LOCK:
+        con = _conn()
+        try:
+            rows = con.execute("SELECT id, name, email, phone FROM profiles").fetchall()
+            encrypted = [
+                (
+                    encrypt_text(row["name"] or ""),
+                    encrypt_text(row["email"] or ""),
+                    encrypt_text(row["phone"] or ""),
+                    row["id"],
+                )
+                for row in rows
+            ]
+            if encrypted:
+                con.executemany(
+                    "UPDATE profiles SET name=?, email=?, phone=? WHERE id=?", encrypted
+                )
+                con.commit()
+        finally:
+            con.close()
 
     for profile, pid in profiles:
         upsert_profile(profile, pid)

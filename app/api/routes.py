@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from pathlib import Path
@@ -11,16 +12,25 @@ from langgraph.types import Command
 from pydantic import BaseModel
 
 from app import store
-from app.agent.graph import agent_graph
-from app.config import ROOT_DIR, settings
+from app.agent.graph import get_agent_graph
+from app.config import ROOT_DIR, settings, signed_file_url
 from app.services.compare import compare_resumes
 from app.services.crypto import mask_email, mask_phone
-from app.services.maas import get_llm, llm_mode, maas_configured
+from app.services.maas import get_llm, llm_last_error, llm_mode, maas_configured
 from app.services.parser import ParseError, extract_text
 from app.services.render import TEMPLATE_FILES, normalize_template
 
-router = APIRouter()
+def require_key(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> None:
+    if settings.auth_token and x_api_key != settings.auth_token:
+        raise HTTPException(status_code=401, detail="invalid api key")
+
+
+router = APIRouter(dependencies=[Depends(require_key)])
 SAMPLE = ROOT_DIR / "samples" / "sample_profile.json"
+
+
+async def _db(fn, *args, **kwargs):
+    return await asyncio.to_thread(fn, *args, **kwargs)
 
 
 class ChatRequest(BaseModel):
@@ -57,11 +67,6 @@ class ApplicationUpdate(BaseModel):
     note: str | None = None
 
 
-def require_key(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> None:
-    if settings.auth_token and x_api_key != settings.auth_token:
-        raise HTTPException(status_code=401, detail="invalid api key")
-
-
 def _load_profile(payload: ChatRequest) -> dict[str, Any]:
     if payload.profile:
         return payload.profile
@@ -70,6 +75,19 @@ def _load_profile(payload: ChatRequest) -> dict[str, Any]:
 
 def _sse(data: dict[str, Any]) -> str:
     return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _signed_files(files: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not files:
+        return files
+    result = dict(files)
+    for key in ("html_url", "docx_url", "pdf_url"):
+        url = result.get(key)
+        if not url:
+            continue
+        name = url.split("?", 1)[0].rsplit("/", 1)[-1]
+        result[key] = signed_file_url(name)
+    return result
 
 
 def _config(session_id: str) -> dict[str, Any]:
@@ -105,13 +123,14 @@ def _save_version(snapshot: dict[str, Any]) -> dict[str, Any] | None:
 async def _stream(graph_input: Any, session_id: str):
     snapshot: dict[str, Any] = {}
     try:
-        async for snapshot in agent_graph.astream(graph_input, _config(session_id), stream_mode="values"):
+        graph = await get_agent_graph()
+        async for snapshot in graph.astream(graph_input, _config(session_id), stream_mode="values"):
             intr = _extract_interrupt(snapshot)
             base = {
                 "session_id": session_id,
                 "events": snapshot.get("events", []),
                 "score": snapshot.get("score"),
-                "files": snapshot.get("files"),
+                "files": _signed_files(snapshot.get("files")),
             }
             if intr is not None:
                 yield _sse(
@@ -125,8 +144,15 @@ async def _stream(graph_input: Any, session_id: str):
                 )
                 return
             yield _sse({**base, "done": False, "interrupted": False, "iterations": snapshot.get("iterations", 0)})
-        version = _save_version(snapshot)
-        yield _sse({**base, "done": True, "interrupted": False, "llm_mode": llm_mode(), "version": version})
+        version = await _db(_save_version, snapshot)
+        yield _sse({
+            **base,
+            "done": True,
+            "interrupted": False,
+            "llm_mode": llm_mode(),
+            "llm_error": llm_last_error(),
+            "version": version,
+        })
     except Exception as exc:  # noqa: BLE001
         yield _sse(
             {
@@ -144,13 +170,14 @@ async def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "llm_mode": llm_mode(),
+        "llm_error": llm_last_error(),
         "maas_configured": maas_configured(),
         "pdf_engine": settings.pdf_engine,
         "templates": list(TEMPLATE_FILES),
         "auth_enabled": bool(settings.auth_token),
-        "versions": len(store.list_versions(limit=1000)),
-        "applications": len(store.list_applications()),
-        "profiles": len(store.list_profiles()),
+        "versions": len(await _db(store.list_versions, limit=1000)),
+        "applications": len(await _db(store.list_applications)),
+        "profiles": len(await _db(store.list_profiles)),
     }
 
 
@@ -220,7 +247,7 @@ async def chat_resume(payload: ResumeRequest):
 
 @router.get("/profiles")
 async def list_profiles() -> dict[str, Any]:
-    profiles = store.list_profiles()
+    profiles = await _db(store.list_profiles)
     for profile in profiles:
         profile.pop("snapshot", None)
         profile["email"] = mask_email(profile.get("email", ""))
@@ -228,28 +255,28 @@ async def list_profiles() -> dict[str, Any]:
     return {"profiles": profiles}
 
 
-@router.get("/profiles/{pid}/export", dependencies=[Depends(require_key)])
+@router.get("/profiles/{pid}/export")
 async def export_profile(pid: str) -> dict[str, Any]:
-    profile = store.get_profile(pid)
+    profile = await _db(store.get_profile, pid)
     if not profile or not profile.get("snapshot"):
         raise HTTPException(status_code=404, detail="profile not found")
     return {"id": pid, "name": profile.get("name", ""), "profile": profile["snapshot"]}
 
 
-@router.post("/profiles/import", dependencies=[Depends(require_key)])
+@router.post("/profiles/import")
 async def import_profile(payload: ProfileImportRequest) -> dict[str, Any]:
     profile = payload.profile
     if not isinstance(profile, dict) or not isinstance(profile.get("basics"), dict):
         raise HTTPException(status_code=400, detail="invalid profile")
     pid = store.profile_key(profile)
-    store.upsert_profile(profile, pid)
+    await _db(store.upsert_profile, profile, pid)
     return {"id": pid, "name": (profile.get("basics") or {}).get("name", "")}
 
 
 @router.get("/versions/compare")
 async def compare_versions(left: str, right: str) -> dict[str, Any]:
-    left_version = store.get_version(left)
-    right_version = store.get_version(right)
+    left_version = await _db(store.get_version, left)
+    right_version = await _db(store.get_version, right)
     if not left_version or not right_version:
         raise HTTPException(status_code=404, detail="version not found")
     left_score = left_version.get("score") or {}
@@ -276,23 +303,27 @@ async def compare_versions(left: str, right: str) -> dict[str, Any]:
 
 @router.get("/versions")
 async def list_versions(profile_id: str | None = None, limit: int = 50) -> dict[str, Any]:
-    return {"versions": store.list_versions(profile_id, min(limit, 200))}
+    versions = await _db(store.list_versions, profile_id, min(limit, 200))
+    for version in versions:
+        version["files"] = _signed_files(version.get("files"))
+    return {"versions": versions}
 
 
 @router.get("/versions/{vid}")
 async def get_version(vid: str) -> dict[str, Any]:
-    version = store.get_version(vid)
+    version = await _db(store.get_version, vid)
     if not version:
         raise HTTPException(status_code=404, detail="version not found")
+    version["files"] = _signed_files(version.get("files"))
     return version
 
 
-@router.delete("/versions/{vid}", dependencies=[Depends(require_key)])
+@router.delete("/versions/{vid}")
 async def delete_version(vid: str) -> dict[str, Any]:
-    version = store.get_version(vid)
+    version = await _db(store.get_version, vid)
     if not version:
         raise HTTPException(status_code=404, detail="version not found")
-    store.delete_version(vid)
+    await _db(store.delete_version, vid)
     removed: list[str] = []
     files = version.get("files") or {}
     for key in ("html", "docx", "pdf"):
@@ -306,28 +337,29 @@ async def delete_version(vid: str) -> dict[str, Any]:
     return {"deleted": vid, "files_removed": removed}
 
 
-@router.post("/applications", dependencies=[Depends(require_key)])
+@router.post("/applications")
 async def create_application(payload: ApplicationCreate) -> dict[str, Any]:
-    return store.create_application(
-        payload.version_id, payload.company, payload.position, payload.status, payload.note
+    return await _db(
+        store.create_application,
+        payload.version_id, payload.company, payload.position, payload.status, payload.note,
     )
 
 
 @router.get("/applications")
 async def list_applications() -> dict[str, Any]:
-    return {"applications": store.list_applications()}
+    return {"applications": await _db(store.list_applications)}
 
 
-@router.patch("/applications/{aid}", dependencies=[Depends(require_key)])
+@router.patch("/applications/{aid}")
 async def update_application(aid: str, payload: ApplicationUpdate) -> dict[str, Any]:
-    updated = store.update_application(aid, payload.status, payload.note)
+    updated = await _db(store.update_application, aid, payload.status, payload.note)
     if not updated:
         raise HTTPException(status_code=404, detail="application not found")
     return updated
 
 
-@router.delete("/applications/{aid}", dependencies=[Depends(require_key)])
+@router.delete("/applications/{aid}")
 async def delete_application(aid: str) -> dict[str, Any]:
-    if not store.delete_application(aid):
+    if not await _db(store.delete_application, aid):
         raise HTTPException(status_code=404, detail="application not found")
     return {"deleted": aid}

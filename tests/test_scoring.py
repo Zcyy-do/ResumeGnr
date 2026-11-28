@@ -50,3 +50,23 @@ def test_missing_evidence_id_flagged():
     result = _score([{"text": "主导支付核心链路重构，延迟 800ms", "evidence_id": "exp-404"}], ["支付"])
     assert result["trace_ok"] is False
     assert result["min_similarity"] == 0.0
+
+
+def test_untraceable_bullets_removed_on_export(tmp_path, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "output_dir", tmp_path)
+    bad = "主导支付系统，性能提升 900%"
+    state = {
+        "resume": _resume([
+            {"text": "主导支付核心链路重构，将延迟从 800ms 降至 220ms", "evidence_id": "exp-0"},
+            {"text": bad, "evidence_id": "exp-0"},
+        ]),
+        "score": {"trace_ok": False, "unsupported": [bad], "ats_score": 50},
+        "session_id": "export-test",
+        "template": "modern",
+    }
+    result = asyncio.run(nodes.export(state))
+    html = (tmp_path / result["files"]["html"]).read_text(encoding="utf-8")
+    assert bad not in html
+    assert any("剔除" in event["message"] for event in result["events"])

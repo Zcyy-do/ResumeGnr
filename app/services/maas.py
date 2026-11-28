@@ -55,21 +55,26 @@ class MaasClient:
             timeout=settings.maas_timeout,
         )
 
-    async def _chat(self, prompt: str, system: str = "你是资深简历顾问，只基于事实改写，不得编造。") -> str:
+    async def _chat(
+        self,
+        prompt: str,
+        system: str = "你是资深简历顾问，只基于事实改写，不得编造。",
+        json_mode: bool = False,
+    ) -> str:
         last_err: Exception | None = None
         for attempt in range(2):
             try:
-                resp = await self._client.post(
-                    settings.maas_path,
-                    json={
-                        "model": settings.maas_model,
-                        "messages": [
-                            {"role": "system", "content": system},
-                            {"role": "user", "content": prompt},
-                        ],
-                        "temperature": 0.3,
-                    },
-                )
+                payload: dict[str, Any] = {
+                    "model": settings.maas_model,
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": 0.3,
+                }
+                if json_mode:
+                    payload["response_format"] = {"type": "json_object"}
+                resp = await self._client.post(settings.maas_path, json=payload)
                 resp.raise_for_status()
                 return resp.json()["choices"][0]["message"]["content"]
             except Exception as exc:  # noqa: BLE001
@@ -86,17 +91,29 @@ class MaasClient:
             return False, str(exc)
 
     async def _json_completion(self, prompt: str) -> Any:
-        raw = await self._chat(prompt, system="你只输出合法 JSON，不要解释。")
+        system = "你只输出合法 JSON，不要解释。"
+        try:
+            raw = await self._chat(prompt, system=system, json_mode=True)
+        except Exception:  # noqa: BLE001
+            raw = await self._chat(prompt, system=system)
         match = re.search(r"\{.*\}|\[.*\]", raw, re.S)
         if not match:
             return None
         try:
-            return json.loads(match.group(0))
+            data = json.loads(match.group(0))
         except Exception:
             return None
+        if isinstance(data, dict):
+            for key in ("profile", "keywords", "items", "data"):
+                if key in data:
+                    return data[key]
+        return data
 
     async def extract_keywords(self, jd: str) -> list[str]:
-        data = await self._json_completion(f"从下面的招聘描述中提取 8-15 个核心技能关键词，只返回 JSON 数组：\n{jd}")
+        data = await self._json_completion(
+            f"从下面的招聘描述中提取 8-15 个核心技能关键词，"
+            f"只返回 JSON 对象，格式 {{\"keywords\":[\"技能1\",\"技能2\"]}}：\n{jd}"
+        )
         return [str(x) for x in data] if isinstance(data, list) else []
 
     async def rewrite_bullet(self, raw: str, role: str, keywords: list[str]) -> str:
@@ -246,3 +263,7 @@ def get_llm() -> LLMClient:
 
 def llm_mode() -> str:
     return "maas" if maas_configured() else "mock"
+
+
+def llm_last_error() -> str:
+    return getattr(get_llm(), "last_error", "") or ""

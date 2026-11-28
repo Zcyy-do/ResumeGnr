@@ -1,15 +1,21 @@
 from __future__ import annotations
 
-from langgraph.checkpoint.memory import MemorySaver
+import asyncio
+
+import aiosqlite
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 
 from app.agent import nodes
 from app.agent.state import AgentState
+from app.config import settings
 
-checkpointer = MemorySaver()
+_CHECKPOINT_DB = settings.data_dir / "checkpoints.db"
+_agent_graph = None
+_graph_lock = asyncio.Lock()
 
 
-def build_graph():
+def build_graph(checkpointer):
     builder = StateGraph(AgentState)
     builder.add_node("ingest", nodes.ingest)
     builder.add_node("parse_evidence", nodes.parse_evidence)
@@ -33,4 +39,15 @@ def build_graph():
     return builder.compile(checkpointer=checkpointer)
 
 
-agent_graph = build_graph()
+async def get_agent_graph():
+    global _agent_graph
+    if _agent_graph is None:
+        async with _graph_lock:
+            if _agent_graph is None:
+                conn = aiosqlite.connect(str(_CHECKPOINT_DB))
+                await conn.__aenter__()
+                await conn.execute("PRAGMA journal_mode=WAL")
+                checkpointer = AsyncSqliteSaver(conn)
+                await checkpointer.setup()
+                _agent_graph = build_graph(checkpointer)
+    return _agent_graph

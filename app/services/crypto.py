@@ -3,21 +3,34 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from cryptography.fernet import Fernet
+
 from app.config import settings
 
 _PREFIX = "enc:"
 _KEY_FILE: Path = settings.data_dir / ".secret.key"
 _fernet = None
+_KEY_HINT = (
+    "DATA_KEY 必须是 Fernet 密钥（32 字节 url-safe base64）。"
+    "生成命令：python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
+)
+
+
+def _validated_key(raw: str) -> bytes:
+    try:
+        key = raw.encode("ascii")
+        Fernet(key)
+    except Exception as exc:
+        raise RuntimeError(_KEY_HINT) from exc
+    return key
 
 
 def _load_key() -> bytes:
     env = os.environ.get("DATA_KEY", "").strip()
     if env:
-        return env.encode("utf-8")
+        return _validated_key(env)
     if _KEY_FILE.exists():
-        return _KEY_FILE.read_bytes().strip()
-    from cryptography.fernet import Fernet
-
+        return _validated_key(_KEY_FILE.read_text(encoding="ascii").strip())
     key = Fernet.generate_key()
     _KEY_FILE.write_bytes(key)
     try:
@@ -30,8 +43,6 @@ def _load_key() -> bytes:
 def _get():
     global _fernet
     if _fernet is None:
-        from cryptography.fernet import Fernet
-
         _fernet = Fernet(_load_key())
     return _fernet
 
